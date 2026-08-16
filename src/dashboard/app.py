@@ -281,82 +281,92 @@ with st.expander("📊 PHÂN TÍCH CHUYÊN SÂU FOUNDATION AI (Plotly Fan Chart 
             dev_metrics_fc = list(FACTORY_DEVICES[sel_dev_fc]["metrics"].keys())
             sel_metric_fc = st.selectbox("Chọn chỉ số (Metric):", dev_metrics_fc, index=0, key="sel_metric_fc")
             
-            fc_data = forecast_store.get(sel_dev_fc).get("forecasts", {}).get(sel_metric_fc, {})
-            risk_val = fc_data.get("risk_level", "LOW")
-            trend_val = fc_data.get("trend", "STABLE")
-            spread_val = fc_data.get("spread_ratio", 1.0)
-            
-            st.markdown(f"""
-            <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
-                <b>Đánh giá Rủi ro Chronos:</b><br>
-                • Xu thế (Trend): <b>{trend_val}</b><br>
-                • Mức rủi ro (Risk): <b>{risk_val}</b><br>
-                • Độ bất định (Spread): <b>{spread_val}x</b>
-            </div>
-            """, unsafe_allow_html=True)
+            @st.fragment(run_every="2s")
+            def render_chronos_stats():
+                fc_data = forecast_store.get(sel_dev_fc).get("forecasts", {}).get(sel_metric_fc, {})
+                risk_val = fc_data.get("risk_level", "LOW")
+                trend_val = fc_data.get("trend", "STABLE")
+                spread_val = fc_data.get("spread_ratio", 1.0)
+                st.markdown(f"""
+                <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <b>Đánh giá Rủi ro:</b>
+                        <span style="color:#059669; font-size:10px; font-weight:700;">● REALTIME (2s)</span>
+                    </div>
+                    • Xu thế (Trend): <b>{trend_val}</b><br>
+                    • Mức rủi ro (Risk): <b>{risk_val}</b><br>
+                    • Độ bất định (Spread): <b>{spread_val}x</b>
+                </div>
+                """, unsafe_allow_html=True)
+            render_chronos_stats()
 
         with c_col2:
-            hist_vals = fc_data.get("history", [4.0, 4.2, 4.5, 4.3, 4.8, 5.0])
-            p10_vals = fc_data.get("p10", [5.1, 5.2, 5.3, 5.4])
-            p50_vals = fc_data.get("p50", [5.5, 5.7, 5.9, 6.1])
-            p90_vals = fc_data.get("p90", [6.0, 6.3, 6.6, 7.0])
+            @st.fragment(run_every="2s")
+            def render_chronos_live_fan_chart():
+                fc_data = forecast_store.get(sel_dev_fc).get("forecasts", {}).get(sel_metric_fc, {})
+                risk_val = fc_data.get("risk_level", "LOW")
+                hist_vals = fc_data.get("history", [4.0, 4.2, 4.5, 4.3, 4.8, 5.0])
+                p10_vals = fc_data.get("p10", [5.1, 5.2, 5.3, 5.4])
+                p50_vals = fc_data.get("p50", [5.5, 5.7, 5.9, 6.1])
+                p90_vals = fc_data.get("p90", [6.0, 6.3, 6.6, 7.0])
 
-            n_hist = len(hist_vals)
-            n_fut = len(p50_vals)
-            x_hist = list(range(-n_hist + 1, 1))
-            x_fut = list(range(0, n_fut + 1))
+                n_hist = len(hist_vals)
+                n_fut = len(p50_vals)
+                x_hist = list(range(-n_hist + 1, 1))
+                x_fut = list(range(0, n_fut + 1))
 
-            # Nối điểm t=0 để biểu đồ liền mạch
-            last_h = hist_vals[-1] if hist_vals else 0.0
-            p10_conn = [last_h] + p10_vals
-            p50_conn = [last_h] + p50_vals
-            p90_conn = [last_h] + p90_vals
+                # Nối điểm t=0 để biểu đồ liền mạch
+                last_h = hist_vals[-1] if hist_vals else 0.0
+                p10_conn = [last_h] + p10_vals
+                p50_conn = [last_h] + p50_vals
+                p90_conn = [last_h] + p90_vals
 
-            fig_fc = go.Figure()
+                fig_fc = go.Figure()
 
-            # 1. Shaded Probability Fan (P10 - P90)
-            band_color = "rgba(239, 68, 68, 0.2)" if risk_val == "HIGH" else "rgba(59, 130, 246, 0.2)"
-            fig_fc.add_trace(go.Scatter(
-                x=x_fut + x_fut[::-1],
-                y=p90_conn + p10_conn[::-1],
-                fill='toself',
-                fillcolor=band_color,
-                line=dict(color='rgba(255,255,255,0)'),
-                hoverinfo="skip",
-                showlegend=True,
-                name="Dải Bất định Xác suất (P10 - P90)"
-            ))
+                # 1. Shaded Probability Fan (P10 - P90)
+                band_color = "rgba(239, 68, 68, 0.2)" if risk_val == "HIGH" else "rgba(59, 130, 246, 0.2)"
+                fig_fc.add_trace(go.Scatter(
+                    x=x_fut + x_fut[::-1],
+                    y=p90_conn + p10_conn[::-1],
+                    fill='toself',
+                    fillcolor=band_color,
+                    line=dict(color='rgba(255,255,255,0)'),
+                    hoverinfo="skip",
+                    showlegend=True,
+                    name="Dải Bất định Xác suất (P10 - P90)"
+                ))
 
-            # 2. Historical Observations
-            fig_fc.add_trace(go.Scatter(
-                x=x_hist,
-                y=hist_vals,
-                mode='lines+markers',
-                name='Lịch sử Quan sát (IoT Buffer)',
-                line=dict(color='#0F172A', width=2.5),
-                marker=dict(size=4)
-            ))
+                # 2. Historical Observations
+                fig_fc.add_trace(go.Scatter(
+                    x=x_hist,
+                    y=hist_vals,
+                    mode='lines+markers',
+                    name='Lịch sử Quan sát (IoT Buffer)',
+                    line=dict(color='#0F172A', width=2.5),
+                    marker=dict(size=4)
+                ))
 
-            # 3. P50 Median Expected Forecast
-            fig_fc.add_trace(go.Scatter(
-                x=x_fut,
-                y=p50_conn,
-                mode='lines+markers',
-                name='Trung vị Dự báo P50 (Chronos)',
-                line=dict(color='#2563EB' if risk_val != 'HIGH' else '#DC2626', width=3, dash='dash'),
-                marker=dict(size=5)
-            ))
+                # 3. P50 Median Expected Forecast
+                fig_fc.add_trace(go.Scatter(
+                    x=x_fut,
+                    y=p50_conn,
+                    mode='lines+markers',
+                    name='Trung vị Dự báo P50 (Chronos)',
+                    line=dict(color='#2563EB' if risk_val != 'HIGH' else '#DC2626', width=3, dash='dash'),
+                    marker=dict(size=5)
+                ))
 
-            fig_fc.update_layout(
-                title=f"Dự báo Xác suất Đa bước Chronos (H=12) — {sel_dev_fc} [{sel_metric_fc}]",
-                xaxis_title="Bước thời gian (Hiện tại = 0)",
-                yaxis_title=f"Giá trị ({sel_metric_fc})",
-                margin=dict(l=20, r=20, t=40, b=20),
-                height=290,
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                template="plotly_white"
-            )
-            st.plotly_chart(fig_fc, use_container_width=True)
+                fig_fc.update_layout(
+                    title=f"Dự báo Xác suất Đa bước Chronos (H=12) — {sel_dev_fc} [{sel_metric_fc}]",
+                    xaxis_title="Bước thời gian (Hiện tại = 0)",
+                    yaxis_title=f"Giá trị ({sel_metric_fc})",
+                    margin=dict(l=20, r=20, t=40, b=20),
+                    height=290,
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                    template="plotly_white"
+                )
+                st.plotly_chart(fig_fc, use_container_width=True)
+            render_chronos_live_fan_chart()
 
     with tab_moment_chart:
         m_col1, m_col2 = st.columns([1, 3])
@@ -365,70 +375,81 @@ with st.expander("📊 PHÂN TÍCH CHUYÊN SÂU FOUNDATION AI (Plotly Fan Chart 
             dev_metrics_mom = list(FACTORY_DEVICES[sel_dev_mom]["metrics"].keys())
             sel_metric_mom = st.selectbox("Chọn chỉ số sóng (Metric):", dev_metrics_mom, index=0, key="sel_metric_mom")
 
-            mom_data = anomaly_store.get(sel_dev_mom).get("details", {}).get(sel_metric_mom, {})
-            m_score = mom_data.get("anomaly_score", 0.05)
-            is_m_anom = mom_data.get("is_anomaly", False)
-            m_err = mom_data.get("norm_error", 0.0)
-            m_thresh = mom_data.get("threshold", 2.5)
+            @st.fragment(run_every="2s")
+            def render_moment_stats():
+                mom_data = anomaly_store.get(sel_dev_mom).get("details", {}).get(sel_metric_mom, {})
+                m_score = mom_data.get("anomaly_score", 0.05)
+                is_m_anom = mom_data.get("is_anomaly", False)
+                m_err = mom_data.get("norm_error", 0.0)
+                m_thresh = mom_data.get("threshold", 2.5)
 
-            st.markdown(f"""
-            <div style="background:{'#FEF2F2' if is_m_anom else '#F8FAFC'}; border:1px solid {'#EF4444' if is_m_anom else '#CBD5E1'}; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
-                <b>Trạng thái MOMENT AI:</b><br>
-                • Điểm Bất thường (Score): <b>{m_score:.3f}</b><br>
-                • Trạng thái: <b style="color:{'#DC2626' if is_m_anom else '#16A34A'};">{'🚨 BẤT THƯỜNG' if is_m_anom else '✅ BÌNH THƯỜNG'}</b><br>
-                • Sai số tái tạo (Error): <b>{m_err}</b> (Ngưỡng: <b>{m_thresh}</b>)
-            </div>
-            """, unsafe_allow_html=True)
+                st.markdown(f"""
+                <div style="background:{'#FEF2F2' if is_m_anom else '#F8FAFC'}; border:1px solid {'#EF4444' if is_m_anom else '#CBD5E1'}; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <b>Trạng thái MOMENT:</b>
+                        <span style="color:#059669; font-size:10px; font-weight:700;">● REALTIME (2s)</span>
+                    </div>
+                    • Điểm Bất thường (Score): <b>{m_score:.3f}</b><br>
+                    • Trạng thái: <b style="color:{'#DC2626' if is_m_anom else '#16A34A'};">{'🚨 BẤT THƯỜNG' if is_m_anom else '✅ BÌNH THƯỜNG'}</b><br>
+                    • Sai số tái tạo (Error): <b>{m_err}</b> (Ngưỡng: <b>{m_thresh}</b>)
+                </div>
+                """, unsafe_allow_html=True)
+            render_moment_stats()
 
         with m_col2:
-            hist_mom = mom_data.get("history", [4.0, 4.2, 4.1, 4.4, 4.3, 4.5, 4.8])
-            x_mom = list(range(len(hist_mom)))
-            act_val = mom_data.get("actual_val", hist_mom[-1] if hist_mom else 0.0)
-            rec_val = mom_data.get("recon_val", act_val)
+            @st.fragment(run_every="2s")
+            def render_moment_live_waveform():
+                mom_data = anomaly_store.get(sel_dev_mom).get("details", {}).get(sel_metric_mom, {})
+                is_m_anom = mom_data.get("is_anomaly", False)
+                hist_mom = mom_data.get("history", [4.0, 4.2, 4.1, 4.4, 4.3, 4.5, 4.8])
+                x_mom = list(range(len(hist_mom)))
+                act_val = mom_data.get("actual_val", hist_mom[-1] if hist_mom else 0.0)
+                rec_val = mom_data.get("recon_val", act_val)
 
-            fig_mom = go.Figure()
+                fig_mom = go.Figure()
 
-            # 1. Actual Waveform
-            fig_mom.add_trace(go.Scatter(
-                x=x_mom,
-                y=hist_mom,
-                mode='lines+markers',
-                name='Bước sóng Thực tế (X)',
-                line=dict(color='#0284C7', width=2.5),
-                marker=dict(size=4)
-            ))
-
-            # 2. MOMENT Reconstruction Point
-            fig_mom.add_trace(go.Scatter(
-                x=[x_mom[-1]],
-                y=[rec_val],
-                mode='markers',
-                name='Sóng Lý tưởng Tái tạo (X̂ by MOMENT)',
-                marker=dict(color='#7C3AED', size=12, symbol='diamond')
-            ))
-
-            # 3. Anomaly Callout (nếu bất thường)
-            if is_m_anom:
+                # 1. Actual Waveform
                 fig_mom.add_trace(go.Scatter(
-                    x=[x_mom[-1]],
-                    y=[act_val],
-                    mode='markers+text',
-                    name='🚨 ĐIỂM DỊ THƯỜNG PHÁT HIỆN',
-                    text=["🚨 BẤT THƯỜNG"],
-                    textposition="top center",
-                    marker=dict(color='#DC2626', size=14, symbol='cross')
+                    x=x_mom,
+                    y=hist_mom,
+                    mode='lines+markers',
+                    name='Bước sóng Thực tế (X)',
+                    line=dict(color='#0284C7', width=2.5),
+                    marker=dict(size=4)
                 ))
 
-            fig_mom.update_layout(
-                title=f"Phân tích Tái tạo Dạng sóng MOMENT-1-small — {sel_dev_mom} [{sel_metric_mom}]",
-                xaxis_title="Thời điểm mẫu đo (Bước thời gian)",
-                yaxis_title=f"Biên độ ({sel_metric_mom})",
-                margin=dict(l=20, r=20, t=40, b=20),
-                height=290,
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                template="plotly_white"
-            )
-            st.plotly_chart(fig_mom, use_container_width=True)
+                # 2. MOMENT Reconstruction Point
+                fig_mom.add_trace(go.Scatter(
+                    x=[x_mom[-1]] if x_mom else [0],
+                    y=[rec_val],
+                    mode='markers',
+                    name='Sóng Lý tưởng Tái tạo (X̂ by MOMENT)',
+                    marker=dict(color='#7C3AED', size=12, symbol='diamond')
+                ))
+
+                # 3. Anomaly Callout (nếu bất thường)
+                if is_m_anom:
+                    fig_mom.add_trace(go.Scatter(
+                        x=[x_mom[-1]] if x_mom else [0],
+                        y=[act_val],
+                        mode='markers+text',
+                        name='🚨 ĐIỂM DỊ THƯỜNG PHÁT HIỆN',
+                        text=["🚨 BẤT THƯỜNG"],
+                        textposition="top center",
+                        marker=dict(color='#DC2626', size=14, symbol='cross')
+                    ))
+
+                fig_mom.update_layout(
+                    title=f"Phân tích Tái tạo Dạng sóng MOMENT-1-small — {sel_dev_mom} [{sel_metric_mom}]",
+                    xaxis_title="Thời điểm mẫu đo (Bước thời gian)",
+                    yaxis_title=f"Biên độ ({sel_metric_mom})",
+                    margin=dict(l=20, r=20, t=40, b=20),
+                    height=290,
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                    template="plotly_white"
+                )
+                st.plotly_chart(fig_mom, use_container_width=True)
+            render_moment_live_waveform()
 
     with tab_incident_log:
         @st.fragment(run_every="2s")
@@ -579,33 +600,49 @@ with col_right:
             </div>
             """, unsafe_allow_html=True)
 
-            st.markdown("**Chọn phương án xử lý:**")
+            st.markdown("**Chọn phương án xử lý (Ma trận Đánh đổi):**")
             for opt in appr.get("options", []):
                 opt_id = opt.get("option_id", "A")
                 opt_title = opt.get("title", "")
-                opt_rec = " ⭐ [KHUYẾN NGHỊ]" if opt.get("recommended") else ""
+                opt_desc = opt.get("action_description", "")
+                opt_rec = " ⭐ [AI KHUYẾN NGHỊ]" if opt.get("recommended") else ""
                 opt_impact = opt.get("production_impact", "")
-                opt_risk = opt.get("safety_risk", "")
+                opt_risk = opt.get("safety_risk", "LOW")
 
-                st.markdown(f"- **Option {opt_id}**: {opt_title}{opt_rec} | Sản xuất: *{opt_impact}* | Mức độ Rủi ro: *{opt_risk}*")
+                risk_bg = "#DC2626" if opt_risk == "HIGH" else "#D97706" if opt_risk == "MEDIUM" else "#059669"
+                card_border = "#3B82F6" if opt.get("recommended") else "#E2E8F0"
+                card_bg = "#EFF6FF" if opt.get("recommended") else "#F8FAFC"
 
-                col_btn1, col_btn2 = st.columns([1, 1])
-                with col_btn1:
-                    if st.button(f"✅ DUYỆT Option {opt_id}", key=f"appr_{appr['id']}_{opt_id}"):
-                        approval_client.resolve_approval(
-                            approval_id=appr["id"],
-                            decision="APPROVED",
-                            selected_option=opt_id,
-                            resolved_by="Trần Văn Quản Lý (Shift Manager)"
+                st.markdown(f"""
+                <div style="background:{card_bg}; border:1.5px solid {card_border}; border-radius:6px; padding:10px; margin-bottom:8px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <b style="color:#1E3A8A; font-size:13px;">Option {opt_id}: {opt_title}{opt_rec}</b>
+                        <span style="background:{risk_bg}; color:white; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700;">RỦI RO: {opt_risk}</span>
+                    </div>
+                    <div style="font-size:12px; color:#334155; margin-bottom:4px;">
+                        🛠️ <b>Biện pháp cụ thể:</b> {opt_desc}
+                    </div>
+                    <div style="font-size:11px; color:#64748B;">
+                        📦 <b>Tác động sản xuất:</b> {opt_impact}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                if st.button(f"✅ DUYỆT Option {opt_id}", key=f"appr_{appr['id']}_{opt_id}"):
+                    approval_client.resolve_approval(
+                        approval_id=appr["id"],
+                        decision="APPROVED",
+                        selected_option=opt_id,
+                        resolved_by="Trần Văn Quản Lý (Shift Manager)"
+                    )
+                    # Thực thi tiếp workflow sau khi duyệt
+                    with st.spinner(f"Đang thực thi Option {opt_id}..."):
+                        res_cont = supervisor.execute_workflow(
+                            user_request=f"Thực thi quyết định Option {opt_id} cho sự cố {appr['title']}",
+                            approved_option_id=opt_id
                         )
-                        # Thực thi tiếp workflow sau khi duyệt
-                        with st.spinner(f"Đang thực thi Option {opt_id}..."):
-                            res_cont = supervisor.execute_workflow(
-                                user_request=f"Thực thi quyết định Option {opt_id} cho sự cố {appr['title']}",
-                                approved_option_id=opt_id
-                            )
-                            st.session_state.latest_report = res_cont
-                        st.rerun()
+                        st.session_state.latest_report = res_cont
+                    st.rerun()
 
     st.markdown("---")
 

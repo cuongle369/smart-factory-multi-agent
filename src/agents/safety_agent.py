@@ -85,24 +85,24 @@ Hãy trả về kết quả dưới định dạng JSON thuần túy (không dù
   "options": [
     {{
       "option_id": "A",
-      "title": "Tiêu đề phương án A",
-      "action_description": "Mô tả hành động kỹ thuật",
+      "title": "Tiêu đề phương án A (Ưu tiên Sản xuất)",
+      "action_description": "Tiếp tục chạy bình thường, cử 1 kỹ sư giám sát trực tiếp tại hiện trường đo nồng độ liên tục 3 phút/lần",
       "production_impact": "Không ảnh hưởng đơn hàng",
-      "safety_risk": "MEDIUM|HIGH",
+      "safety_risk": "HIGH",
       "recommended": false
     }},
     {{
       "option_id": "B",
-      "title": "Tiêu đề phương án B (Cân bằng)",
-      "action_description": "Mô tả hành động",
+      "title": "Tiêu đề phương án B (Phương án Cân bằng)",
+      "action_description": "Giảm tốc độ băng chuyền xuống 60%, kích hoạt quạt thông gió công nghiệp xả khí gas và hoàn tất 80% đơn hàng trước khi dừng máy 45p",
       "production_impact": "Trễ tiến độ 1.5 giờ",
       "safety_risk": "LOW",
       "recommended": true
     }},
     {{
       "option_id": "C",
-      "title": "Tiêu đề phương án C (An toàn tuyệt đối)",
-      "action_description": "Dừng khẩn cấp toàn bộ chuyền",
+      "title": "Tiêu đề phương án C (An toàn Tuyệt đối)",
+      "action_description": "Ngắt điện toàn bộ dây chuyền ngay lập tức, dừng khẩn cấp để đội cơ điện vào khóa van an toàn",
       "production_impact": "Hủy đơn hàng hiện tại",
       "safety_risk": "NONE",
       "recommended": false
