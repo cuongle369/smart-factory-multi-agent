@@ -181,6 +181,10 @@ class MOMENTAnomalyEngine:
             self._golden_baselines.clear()
             logger.info("🔄 Re-calibrated Golden Baseline for all devices")
 
+    def get_golden_baselines(self) -> Dict[str, Dict[str, Any]]:
+        """Lấy toàn bộ trạng thái Golden Baseline hiện tại của 6 thiết bị."""
+        return {k: dict(v) for k, v in self._golden_baselines.items()}
+
     def _load_model(self):
         """Khởi tạo MOMENT Foundation Model."""
         logger.info(f"⏳ Loading MOMENT Foundation Model [{MOMENT_MODEL_ID}] on {self.device.upper()}...")

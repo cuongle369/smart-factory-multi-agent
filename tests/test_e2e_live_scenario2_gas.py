@@ -69,7 +69,7 @@ def run_e2e_scenario2():
     options = appr_req.get("options", [])
     print(f"\n📋 Danh sách {len(options)} Phương án Cân bằng do Safety Agent đề xuất:")
     for opt in options:
-        print(f"   • Option {opt.get('option_id')}: {opt.get('title')} | Sản xuất: {opt.get('production_impact')} | An toàn: {opt.get('safety_risk')}")
+        print(f"   • Option {opt.get('option_id')}: {opt.get('title')} | Sản xuất: {opt.get('production_impact')} | Mức độ Rủi ro: {opt.get('safety_risk')}")
 
     assert len(options) >= 2, "Thiếu phương án lựa chọn!"
     print(f"\n✅ PASS GIAI ĐOẠN 1: Đã đưa yêu cầu {appr_req['id']} vào hàng đợi phê duyệt!")

@@ -1,0 +1,37 @@
+# ==============================================================================
+# SEAL HACKATHON 2026 - SMART FACTORY MULTI-AGENT REQUIREMENTS
+# Python 3.10+ | PyTorch CUDA 12.1+
+# ==============================================================================
+
+# ── Foundation AI & Time Series Models ───────────────────────────────────────
+torch>=2.4.0
+transformers>=4.40.0
+accelerate>=0.30.0
+huggingface-hub>=0.23.0
+momentfm>=0.1.4
+chronos-forecasting>=2.3.0
+scipy>=1.13.0
+numpy>=1.26.0,<2.3.0
+
+# ── IoT Telemetry & MQTT Ingestion ──────────────────────────────────────────
+paho-mqtt>=2.0.0
+websockets>=12.0
+websocket-client>=1.8.0
+
+# ── Multi-Agent Coordination & LLMs ──────────────────────────────────────────
+openai>=1.40.0
+google-generativeai>=0.7.0
+pydantic>=2.8.0
+pydantic-settings>=2.4.0
+python-dotenv>=1.0.1
+tenacity>=8.5.0
+
+# ── Control Room Dashboard & Data Visualization ─────────────────────────────
+streamlit>=1.36.0
+plotly>=5.22.0
+pandas>=2.2.0
+
+# ── Testing & Utilities ──────────────────────────────────────────────────────
+requests>=2.32.0
+psutil>=5.9.0
+tabulate>=0.9.0

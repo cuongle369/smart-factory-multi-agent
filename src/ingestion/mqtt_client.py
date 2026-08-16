@@ -133,6 +133,11 @@ class FactoryMQTTIngestionService:
                     self.raw_queue.put(record)
                     self.stats[dev_code] = self.stats.get(dev_code, 0) + 1
                     self.total_messages += 1
+                    try:
+                        from src.processing.historian import historian_service
+                        historian_service.log_device_metrics(dev_code, metrics, timestamp=record["event_time"])
+                    except Exception:
+                        pass
             else:
                 # 2. Dạng đơn chiếc hoặc flat
                 record = self.normalize_payload(raw)
@@ -144,6 +149,11 @@ class FactoryMQTTIngestionService:
                 self.raw_queue.put(record)
                 self.stats[dev_code] = self.stats.get(dev_code, 0) + 1
                 self.total_messages += 1
+                try:
+                    from src.processing.historian import historian_service
+                    historian_service.log_device_metrics(dev_code, record["metrics"], timestamp=record["event_time"])
+                except Exception:
+                    pass
         except Exception as e:
             logger.error(f"Failed to parse MQTT message: {e}")
 
@@ -164,6 +174,11 @@ class FactoryMQTTIngestionService:
                 dev = record["device_id"]
                 self.stats[dev] = self.stats.get(dev, 0) + 1
                 self.total_messages += 1
+                try:
+                    from src.processing.historian import historian_service
+                    historian_service.log_device_metrics(dev, record["metrics"], timestamp=record["event_time"])
+                except Exception:
+                    pass
             time.sleep(settings.SIMULATOR_INTERVAL_SEC)
 
     # =========================================================================

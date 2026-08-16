@@ -24,6 +24,7 @@ from src.common.config import settings, FACTORY_DEVICES
 from src.ingestion.mqtt_client import FactoryMQTTIngestionService
 from src.processing.buffer import FactoryStreamBuffer
 from src.ai.moment_engine import MOMENTAnomalyEngine, anomaly_store, incident_logger
+from src.processing.historian import historian_service
 from src.ai.chronos_engine import ChronosForecastEngine, forecast_store
 from src.tools.cmms_api import cmms_client
 from src.tools.incident_api import incident_client
@@ -43,11 +44,12 @@ st.markdown("""
     .main-header {
         font-size: 24px;
         font-weight: 800;
-        color: #1E293B;
-        padding-bottom: 5px;
+        color: #1E3A8A;
+        letter-spacing: -0.5px;
+        margin-bottom: 2px;
     }
     .sub-header {
-        font-size: 14px;
+        font-size: 13px;
         color: #64748B;
         margin-bottom: 15px;
     }
@@ -59,12 +61,11 @@ st.markdown("""
         margin-bottom: 10px;
     }
     .agent-step {
-        background-color: #FFFFFF;
+        background: #F8FAFC;
         border-left: 4px solid #3B82F6;
-        border-radius: 4px;
         padding: 8px 12px;
         margin-bottom: 8px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        border-radius: 0 6px 6px 0;
     }
     .stButton>button {
         width: 100%;
@@ -93,6 +94,7 @@ def init_background_pipeline():
     buffer.start()
     moment_engine.start()
     chronos_engine.start()
+    historian_service.start()
 
     supervisor = OperationsSupervisorAgent(buffer=buffer)
     
@@ -101,13 +103,16 @@ def init_background_pipeline():
         "buffer": buffer,
         "moment": moment_engine,
         "chronos": chronos_engine,
-        "supervisor": supervisor
+        "supervisor": supervisor,
+        "historian": historian_service
     }
 
 pipeline = init_background_pipeline()
 ingestion = pipeline["ingestion"]
 buffer = pipeline["buffer"]
 supervisor = pipeline["supervisor"]
+moment_engine = pipeline["moment"]
+historian = pipeline["historian"]
 
 # Session State
 if "chat_history" not in st.session_state:
@@ -426,46 +431,94 @@ with st.expander("📊 PHÂN TÍCH CHUYÊN SÂU FOUNDATION AI (Plotly Fan Chart 
             st.plotly_chart(fig_mom, use_container_width=True)
 
     with tab_incident_log:
-        st.markdown("##### 📜 Nhật ký Bất thường Thời gian thực (Persistent Anomaly Incident Stream)")
-        inc_list = incident_logger.get_all_incidents()
-        
-        col_inc_table, col_inc_recal = st.columns([3, 1])
-        with col_inc_table:
-            if inc_list:
-                df_inc = pd.DataFrame(inc_list)
-                st.dataframe(
-                    df_inc[["incident_id", "device_id", "metric", "peak_val", "golden_mean", "duration_sec", "status", "anomaly_score", "started_at", "resolved_at"]],
-                    column_config={
-                        "incident_id": "Mã Sự cố",
-                        "device_id": "Thiết bị",
-                        "metric": "Chỉ số",
-                        "peak_val": "Đỉnh lỗi",
-                        "golden_mean": "Golden Baseline",
-                        "duration_sec": "Thời lượng (s)",
-                        "status": "Trạng thái",
-                        "anomaly_score": "Điểm AI",
-                        "started_at": "Bắt đầu",
-                        "resolved_at": "Kết thúc"
-                    },
-                    use_container_width=True,
-                    hide_index=True
-                )
+        @st.fragment(run_every="2s")
+        def render_tab3_realtime_stream():
+            header_col1, header_col2 = st.columns([3, 1])
+            with header_col1:
+                st.markdown("##### 🎯 Giá trị Golden Baseline Hiện tại do MOMENT AI tính toán")
+            with header_col2:
+                st.markdown('<span style="color:#059669; font-size:12px; font-weight:700;">● REALTIME SYNC (2s)</span>', unsafe_allow_html=True)
+            
+            g_bases = moment_engine.get_golden_baselines()
+            if g_bases:
+                g_rows = []
+                for k, v in g_bases.items():
+                    dev_k, m_k = k.split("_", 1) if "_" in k else (k, "")
+                    is_frz = v.get("is_frozen", False)
+                    status_badge = "🔴 🔒 ĐÃ ĐÓNG BĂNG BASELINE (CÓ SỰ CỐ)" if is_frz else "🟢 ĐANG CẬP NHẬT TỰ DO (EMA)"
+                    g_rows.append({
+                        "Thiết bị": dev_k,
+                        "Chỉ số": m_k,
+                        "Golden Mean (μ)": f"{v.get('mean', 0.0):.2f}",
+                        "Độ lệch chuẩn (σ)": f"{v.get('std', 0.0):.2f}",
+                        "Trạng thái Baseline": status_badge
+                    })
+                st.dataframe(pd.DataFrame(g_rows), use_container_width=True, hide_index=True)
             else:
-                st.info("✅ Chưa có sự cố bất thường nào. Toàn bộ 6 thiết bị đang vận hành ổn định quanh Golden Baseline.")
+                st.caption("Đang nạp và học Golden Baseline...")
 
-        with col_inc_recal:
-            st.markdown("""
-            <div style="background:#EFF6FF; border:1px solid #93C5FD; border-radius:6px; padding:10px; font-size:12px; margin-bottom:10px;">
-                <b>🔄 Hiệu chuẩn Baseline sau Bảo trì:</b><br>
-                Giải phóng đóng băng và thiết lập Baseline mới khi đổi tải hoặc thay mới linh kiện.
-            </div>
-            """, unsafe_allow_html=True)
-            recal_dev = st.selectbox("Chọn thiết bị hiệu chuẩn:", ["Tất cả 6 thiết bị"] + list(FACTORY_DEVICES.keys()), key="recal_dev_sel")
-            if st.button("🔄 Hiệu chuẩn lại Baseline", type="primary", use_container_width=True):
-                target_dev = None if recal_dev == "Tất cả 6 thiết bị" else recal_dev
-                moment_engine.recalibrate_baseline(target_dev)
-                st.success(f"✅ Đã hiệu chuẩn lại Baseline cho: {recal_dev}")
-                st.rerun()
+            st.markdown("---")
+            st.markdown("##### 📜 Nhật ký Bất thường Thời gian thực (Persistent Anomaly Incident Stream)")
+            inc_list = incident_logger.get_all_incidents()
+            
+            col_inc_table, col_inc_recal = st.columns([3, 1])
+            with col_inc_table:
+                if inc_list:
+                    df_inc = pd.DataFrame(inc_list)
+                    st.dataframe(
+                        df_inc[["incident_id", "device_id", "metric", "peak_val", "golden_mean", "duration_sec", "status", "anomaly_score", "started_at", "resolved_at"]],
+                        column_config={
+                            "incident_id": "Mã Sự cố",
+                            "device_id": "Thiết bị",
+                            "metric": "Chỉ số",
+                            "peak_val": "Đỉnh lỗi",
+                            "golden_mean": "Golden Base",
+                            "duration_sec": "Thời lượng (s)",
+                            "status": "Trạng thái",
+                            "anomaly_score": "Điểm AI",
+                            "started_at": "Bắt đầu",
+                            "resolved_at": "Kết thúc"
+                        },
+                        use_container_width=True,
+                        hide_index=True
+                    )
+                else:
+                    st.info("✅ Chưa có sự cố bất thường nào. Toàn bộ 6 thiết bị đang vận hành ổn định quanh Golden Baseline.")
+
+            with col_inc_recal:
+                st.markdown("""
+                <div style="background:#EFF6FF; border:1px solid #93C5FD; border-radius:6px; padding:10px; font-size:12px; margin-bottom:10px;">
+                    <b>🔄 Hiệu chuẩn Baseline sau Bảo trì:</b><br>
+                    Giải phóng đóng băng và thiết lập Baseline mới khi đổi tải hoặc thay mới linh kiện.
+                </div>
+                """, unsafe_allow_html=True)
+                recal_dev = st.selectbox("Chọn thiết bị hiệu chuẩn:", ["Tất cả 6 thiết bị"] + list(FACTORY_DEVICES.keys()), key="recal_dev_sel")
+                if st.button("🔄 Hiệu chuẩn lại Baseline", type="primary", use_container_width=True):
+                    target_dev = None if recal_dev == "Tất cả 6 thiết bị" else recal_dev
+                    moment_engine.recalibrate_baseline(target_dev)
+                    st.success(f"✅ Đã hiệu chuẩn lại Baseline cho: {recal_dev}")
+                    st.rerun()
+
+            st.markdown("---")
+            st.markdown("##### 💾 Lưu trữ Lịch sử Cảm biến 48 Giờ (SQLite Historian)")
+            h_stats = historian.get_stats()
+            h_col1, h_col2, h_col3 = st.columns([1, 1, 2])
+            with h_col1:
+                st.metric("Tổng bản ghi đã lưu:", f"{h_stats.get('total_records', 0):,} msgs")
+            with h_col2:
+                st.metric("Dung lượng SQLite:", f"{h_stats.get('file_size_mb', 0.0)} MB")
+            with h_col3:
+                st.markdown("<br>", unsafe_allow_html=True)
+                csv_data = historian.export_csv_data(hours=48.0)
+                st.download_button(
+                    label="📥 Tải xuống Dữ liệu Lịch sử 48 Giờ (CSV Export)",
+                    data=csv_data,
+                    file_name="smart_factory_telemetry_48h.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
+        
+        render_tab3_realtime_stream()
 
 st.markdown("---")
 
@@ -534,7 +587,7 @@ with col_right:
                 opt_impact = opt.get("production_impact", "")
                 opt_risk = opt.get("safety_risk", "")
 
-                st.markdown(f"- **Option {opt_id}**: {opt_title}{opt_rec} | Sản xuất: *{opt_impact}* | An toàn: *{opt_risk}*")
+                st.markdown(f"- **Option {opt_id}**: {opt_title}{opt_rec} | Sản xuất: *{opt_impact}* | Mức độ Rủi ro: *{opt_risk}*")
 
                 col_btn1, col_btn2 = st.columns([1, 1])
                 with col_btn1:
