@@ -23,7 +23,7 @@ import plotly.graph_objects as go
 from src.common.config import settings, FACTORY_DEVICES
 from src.ingestion.mqtt_client import FactoryMQTTIngestionService
 from src.processing.buffer import FactoryStreamBuffer
-from src.ai.moment_engine import MOMENTAnomalyEngine, anomaly_store
+from src.ai.moment_engine import MOMENTAnomalyEngine, anomaly_store, incident_logger
 from src.ai.chronos_engine import ChronosForecastEngine, forecast_store
 from src.tools.cmms_api import cmms_client
 from src.tools.incident_api import incident_client
@@ -125,7 +125,7 @@ with st.sidebar:
 
     # Kịch bản 1
     if st.button("▶ Kịch bản 1: Kiểm tra MOTOR_01", type="secondary"):
-        ingestion.inject_fault("MOTOR_01", "vibration", 3.2, duration_steps=15)
+        ingestion.inject_fault("MOTOR_01", "vibration", 9.2, duration_steps=15)
         with st.spinner("Multi-Agent đang phối hợp xử lý Kịch bản 1..."):
             req_1 = "Hãy chuẩn bị kế hoạch kiểm tra MOTOR_01 trước ca sản xuất tiếp theo."
             res_1 = supervisor.execute_workflow(req_1)
@@ -135,7 +135,7 @@ with st.sidebar:
 
     # Kịch bản 2
     if st.button("▶ Kịch bản 2: Khí GAS_01 vs Đơn hàng", type="secondary"):
-        ingestion.inject_fault("GAS_01", "gas", 195.0, duration_steps=20)
+        ingestion.inject_fault("GAS_01", "gas", 465.0, duration_steps=20)
         with st.spinner("Multi-Agent đang đánh giá xung đột An toàn vs Sản xuất..."):
             req_2 = "Dữ liệu GAS_01 đang thay đổi trong khi có đơn hàng gấp. Hãy đánh giá và đề xuất phương án vận hành."
             res_2 = supervisor.execute_workflow(req_2, production_context="Đơn hàng gấp xuất khẩu cần hoàn tất lúc 10:00")
@@ -164,10 +164,19 @@ with st.sidebar:
         st.success(f"Đã chuyển luồng dữ liệu sang: {scen_choice}")
 
     st.markdown("---")
-    stats = ingestion.get_stats()
-    st.markdown(f"**MQTT Mode:** `{stats['mode']}`")
-    st.markdown(f"**Tổng gói tin:** `{stats['total_messages']}`")
-    st.markdown(f"**Topic:** `{settings.MQTT_TOPIC}`")
+    
+    @st.fragment(run_every="2s")
+    def render_sidebar_stats():
+        stats = ingestion.get_stats()
+        st.markdown(f"**MQTT Mode:** `{stats['mode']}`")
+        st.markdown(f"**Tổng gói tin:** `{stats['total_messages']}` ⚡")
+        st.markdown(f"**Topic:** `{settings.MQTT_TOPIC}`")
+        
+        with st.expander("📊 Thống kê từng thiết bị", expanded=False):
+            for dev_k, count in stats.get("per_device", {}).items():
+                st.caption(f"• **{dev_k}:** {count} msgs")
+    
+    render_sidebar_stats()
 
 
 # ==============================================================================
@@ -188,55 +197,275 @@ with col_status:
 
 
 # ==============================================================================
-# ZONE 1: REAL-TIME DEVICE STATUS GRID (6 THIẾT BỊ)
+# ZONE 1: REAL-TIME DEVICE STATUS GRID (6 THIẾT BỊ) — AUTO REFRESH MỖI 2S
 # ==============================================================================
-st.markdown("#### 📡 Trạng thái 6 Thiết bị Dây chuyền Sản xuất")
+@st.fragment(run_every="2s")
+def render_realtime_grid():
+    header_col1, header_col2 = st.columns([3, 1])
+    with header_col1:
+        st.markdown("#### 📡 Trạng thái 6 Thiết bị Dây chuyền Sản xuất *(Live Stream)*")
+    with header_col2:
+        st.markdown('<span style="color:#059669; font-size:12px; font-weight:700;">● ĐANG NHẬN DỮ LIỆU (2s)</span>', unsafe_allow_html=True)
 
-dev_cols = st.columns(6)
-all_snaps = buffer.get_all_snapshots()
-all_anoms = anomaly_store.get_all()
-all_forecasts = forecast_store.get_all()
+    dev_cols = st.columns(6)
+    all_snaps = buffer.get_all_snapshots()
+    all_anoms = anomaly_store.get_all()
+    all_forecasts = forecast_store.get_all()
 
-for idx, (dev_code, dev_spec) in enumerate(FACTORY_DEVICES.items()):
-    snap = all_snaps.get(dev_code)
-    anom = all_anoms.get(dev_code, {})
-    fc = all_forecasts.get(dev_code, {})
+    for idx, (dev_code, dev_spec) in enumerate(FACTORY_DEVICES.items()):
+        snap = all_snaps.get(dev_code)
+        anom = all_anoms.get(dev_code, {})
+        fc = all_forecasts.get(dev_code, {})
 
-    with dev_cols[idx]:
-        is_anom = anom.get("is_anomaly", False)
-        anom_score = anom.get("anomaly_score", 0.05)
-        risk_lvl = fc.get("risk_level", "LOW")
-        is_stale = snap.is_stale if snap else False
+        with dev_cols[idx]:
+            is_anom = anom.get("is_anomaly", False)
+            anom_score = anom.get("anomaly_score", 0.05)
+            risk_lvl = fc.get("risk_level", "LOW")
+            is_stale = snap.is_stale if snap else False
 
-        # Card Border Color
-        border_col = "#EF4444" if is_anom else "#F59E0B" if risk_lvl == "HIGH" else "#E2E8F0"
-        bg_col = "#FEF2F2" if is_anom else "#FFFFFF"
+            # Card Border Color
+            border_col = "#EF4444" if is_anom else "#F59E0B" if risk_lvl == "HIGH" else "#E2E8F0"
+            bg_col = "#FEF2F2" if is_anom else "#FFFFFF"
 
-        metrics_html = []
-        if snap and snap.latest_metrics:
-            for m_k, m_v in snap.latest_metrics.items():
-                unit = dev_spec["metrics"].get(m_k, {}).get("unit", "")
-                disp = dev_spec["metrics"].get(m_k, {}).get("display", m_k)
-                metrics_html.append(f"<b>{disp}:</b> {m_v:.1f} {unit}")
-        metrics_str = "<br>".join(metrics_html) if metrics_html else "Đang nhận dữ liệu..."
+            metrics_html = []
+            if snap and snap.latest_metrics:
+                for m_k, m_v in snap.latest_metrics.items():
+                    unit = dev_spec["metrics"].get(m_k, {}).get("unit", "")
+                    disp = dev_spec["metrics"].get(m_k, {}).get("display", m_k)
+                    metrics_html.append(f"<b>{disp}:</b> {m_v:.1f} {unit}")
+            metrics_str = "<br>".join(metrics_html) if metrics_html else "Đang nhận dữ liệu..."
 
-        freshness_badge = '<span style="color:#DC2626; font-size:10px;">⚠️ CŨ</span>' if is_stale else '<span style="color:#16A34A; font-size:10px;">✅ FRESH</span>'
-        anom_badge = f'<span style="background:{"#EF4444" if is_anom else "#10B981"}; color:white; padding:1px 5px; border-radius:3px; font-size:10px;">AI: {anom_score:.2f}</span>'
+            freshness_badge = '<span style="color:#DC2626; font-size:10px;">⚠️ CŨ</span>' if is_stale else '<span style="color:#16A34A; font-size:10px;">✅ FRESH</span>'
+            anom_badge = f'<span style="background:{"#EF4444" if is_anom else "#10B981"}; color:white; padding:1px 5px; border-radius:3px; font-size:10px;">AI: {anom_score:.2f}</span>'
 
-        st.markdown(f"""
-        <div style="background:{bg_col}; border:2px solid {border_col}; border-radius:8px; padding:8px; height:150px; font-size:12px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                <b>{dev_code}</b>
-                {freshness_badge}
+            st.markdown(f"""
+            <div style="background:{bg_col}; border:2px solid {border_col}; border-radius:8px; padding:8px; height:150px; font-size:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <b>{dev_code}</b>
+                    {freshness_badge}
+                </div>
+                <div style="color:#64748B; font-size:11px; margin-bottom:4px;">{dev_spec['name']}</div>
+                <div style="margin-bottom:6px;">{metrics_str}</div>
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    {anom_badge}
+                    <span style="font-size:10px; color:#6B7280;">Dự báo: <b>{risk_lvl}</b></span>
+                </div>
             </div>
-            <div style="color:#64748B; font-size:11px; margin-bottom:4px;">{dev_spec['name']}</div>
-            <div style="margin-bottom:6px;">{metrics_str}</div>
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-                {anom_badge}
-                <span style="font-size:10px; color:#6B7280;">Dự báo: <b>{risk_lvl}</b></span>
+            """, unsafe_allow_html=True)
+
+render_realtime_grid()
+
+# ==============================================================================
+# ZONE 1B: FOUNDATION AI DEEP VISUAL ANALYTICS (CHRONOS FAN CHART & MOMENT WAVEFORM)
+# ==============================================================================
+moment_engine = pipeline["moment"]
+
+with st.expander("📊 PHÂN TÍCH CHUYÊN SÂU FOUNDATION AI (Plotly Fan Chart & MOMENT Reconstruction)", expanded=True):
+    import plotly.graph_objects as go
+
+    tab_chronos_chart, tab_moment_chart, tab_incident_log = st.tabs([
+        "📈 Amazon Chronos — Dự báo Dải Xác suất (P10/P50/P90 Fan Chart)",
+        "🔬 MOMENT-1-small — Tái tạo Bước sóng & Phát hiện Méo tín hiệu",
+        "📜 Nhật ký Bất thường Kéo dài & Hiệu chuẩn Baseline"
+    ])
+
+    with tab_chronos_chart:
+        c_col1, c_col2 = st.columns([1, 3])
+        with c_col1:
+            sel_dev_fc = st.selectbox("Chọn thiết bị dự báo:", list(FACTORY_DEVICES.keys()), index=0, key="sel_dev_fc")
+            dev_metrics_fc = list(FACTORY_DEVICES[sel_dev_fc]["metrics"].keys())
+            sel_metric_fc = st.selectbox("Chọn chỉ số (Metric):", dev_metrics_fc, index=0, key="sel_metric_fc")
+            
+            fc_data = forecast_store.get(sel_dev_fc).get("forecasts", {}).get(sel_metric_fc, {})
+            risk_val = fc_data.get("risk_level", "LOW")
+            trend_val = fc_data.get("trend", "STABLE")
+            spread_val = fc_data.get("spread_ratio", 1.0)
+            
+            st.markdown(f"""
+            <div style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
+                <b>Đánh giá Rủi ro Chronos:</b><br>
+                • Xu thế (Trend): <b>{trend_val}</b><br>
+                • Mức rủi ro (Risk): <b>{risk_val}</b><br>
+                • Độ bất định (Spread): <b>{spread_val}x</b>
             </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """, unsafe_allow_html=True)
+
+        with c_col2:
+            hist_vals = fc_data.get("history", [4.0, 4.2, 4.5, 4.3, 4.8, 5.0])
+            p10_vals = fc_data.get("p10", [5.1, 5.2, 5.3, 5.4])
+            p50_vals = fc_data.get("p50", [5.5, 5.7, 5.9, 6.1])
+            p90_vals = fc_data.get("p90", [6.0, 6.3, 6.6, 7.0])
+
+            n_hist = len(hist_vals)
+            n_fut = len(p50_vals)
+            x_hist = list(range(-n_hist + 1, 1))
+            x_fut = list(range(0, n_fut + 1))
+
+            # Nối điểm t=0 để biểu đồ liền mạch
+            last_h = hist_vals[-1] if hist_vals else 0.0
+            p10_conn = [last_h] + p10_vals
+            p50_conn = [last_h] + p50_vals
+            p90_conn = [last_h] + p90_vals
+
+            fig_fc = go.Figure()
+
+            # 1. Shaded Probability Fan (P10 - P90)
+            band_color = "rgba(239, 68, 68, 0.2)" if risk_val == "HIGH" else "rgba(59, 130, 246, 0.2)"
+            fig_fc.add_trace(go.Scatter(
+                x=x_fut + x_fut[::-1],
+                y=p90_conn + p10_conn[::-1],
+                fill='toself',
+                fillcolor=band_color,
+                line=dict(color='rgba(255,255,255,0)'),
+                hoverinfo="skip",
+                showlegend=True,
+                name="Dải Bất định Xác suất (P10 - P90)"
+            ))
+
+            # 2. Historical Observations
+            fig_fc.add_trace(go.Scatter(
+                x=x_hist,
+                y=hist_vals,
+                mode='lines+markers',
+                name='Lịch sử Quan sát (IoT Buffer)',
+                line=dict(color='#0F172A', width=2.5),
+                marker=dict(size=4)
+            ))
+
+            # 3. P50 Median Expected Forecast
+            fig_fc.add_trace(go.Scatter(
+                x=x_fut,
+                y=p50_conn,
+                mode='lines+markers',
+                name='Trung vị Dự báo P50 (Chronos)',
+                line=dict(color='#2563EB' if risk_val != 'HIGH' else '#DC2626', width=3, dash='dash'),
+                marker=dict(size=5)
+            ))
+
+            fig_fc.update_layout(
+                title=f"Dự báo Xác suất Đa bước Chronos (H=12) — {sel_dev_fc} [{sel_metric_fc}]",
+                xaxis_title="Bước thời gian (Hiện tại = 0)",
+                yaxis_title=f"Giá trị ({sel_metric_fc})",
+                margin=dict(l=20, r=20, t=40, b=20),
+                height=290,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                template="plotly_white"
+            )
+            st.plotly_chart(fig_fc, use_container_width=True)
+
+    with tab_moment_chart:
+        m_col1, m_col2 = st.columns([1, 3])
+        with m_col1:
+            sel_dev_mom = st.selectbox("Chọn thiết bị phân tích sóng:", list(FACTORY_DEVICES.keys()), index=0, key="sel_dev_mom")
+            dev_metrics_mom = list(FACTORY_DEVICES[sel_dev_mom]["metrics"].keys())
+            sel_metric_mom = st.selectbox("Chọn chỉ số sóng (Metric):", dev_metrics_mom, index=0, key="sel_metric_mom")
+
+            mom_data = anomaly_store.get(sel_dev_mom).get("details", {}).get(sel_metric_mom, {})
+            m_score = mom_data.get("anomaly_score", 0.05)
+            is_m_anom = mom_data.get("is_anomaly", False)
+            m_err = mom_data.get("norm_error", 0.0)
+            m_thresh = mom_data.get("threshold", 2.5)
+
+            st.markdown(f"""
+            <div style="background:{'#FEF2F2' if is_m_anom else '#F8FAFC'}; border:1px solid {'#EF4444' if is_m_anom else '#CBD5E1'}; border-radius:6px; padding:10px; margin-top:10px; font-size:12px;">
+                <b>Trạng thái MOMENT AI:</b><br>
+                • Điểm Bất thường (Score): <b>{m_score:.3f}</b><br>
+                • Trạng thái: <b style="color:{'#DC2626' if is_m_anom else '#16A34A'};">{'🚨 BẤT THƯỜNG' if is_m_anom else '✅ BÌNH THƯỜNG'}</b><br>
+                • Sai số tái tạo (Error): <b>{m_err}</b> (Ngưỡng: <b>{m_thresh}</b>)
+            </div>
+            """, unsafe_allow_html=True)
+
+        with m_col2:
+            hist_mom = mom_data.get("history", [4.0, 4.2, 4.1, 4.4, 4.3, 4.5, 4.8])
+            x_mom = list(range(len(hist_mom)))
+            act_val = mom_data.get("actual_val", hist_mom[-1] if hist_mom else 0.0)
+            rec_val = mom_data.get("recon_val", act_val)
+
+            fig_mom = go.Figure()
+
+            # 1. Actual Waveform
+            fig_mom.add_trace(go.Scatter(
+                x=x_mom,
+                y=hist_mom,
+                mode='lines+markers',
+                name='Bước sóng Thực tế (X)',
+                line=dict(color='#0284C7', width=2.5),
+                marker=dict(size=4)
+            ))
+
+            # 2. MOMENT Reconstruction Point
+            fig_mom.add_trace(go.Scatter(
+                x=[x_mom[-1]],
+                y=[rec_val],
+                mode='markers',
+                name='Sóng Lý tưởng Tái tạo (X̂ by MOMENT)',
+                marker=dict(color='#7C3AED', size=12, symbol='diamond')
+            ))
+
+            # 3. Anomaly Callout (nếu bất thường)
+            if is_m_anom:
+                fig_mom.add_trace(go.Scatter(
+                    x=[x_mom[-1]],
+                    y=[act_val],
+                    mode='markers+text',
+                    name='🚨 ĐIỂM DỊ THƯỜNG PHÁT HIỆN',
+                    text=["🚨 BẤT THƯỜNG"],
+                    textposition="top center",
+                    marker=dict(color='#DC2626', size=14, symbol='cross')
+                ))
+
+            fig_mom.update_layout(
+                title=f"Phân tích Tái tạo Dạng sóng MOMENT-1-small — {sel_dev_mom} [{sel_metric_mom}]",
+                xaxis_title="Thời điểm mẫu đo (Bước thời gian)",
+                yaxis_title=f"Biên độ ({sel_metric_mom})",
+                margin=dict(l=20, r=20, t=40, b=20),
+                height=290,
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                template="plotly_white"
+            )
+            st.plotly_chart(fig_mom, use_container_width=True)
+
+    with tab_incident_log:
+        st.markdown("##### 📜 Nhật ký Bất thường Thời gian thực (Persistent Anomaly Incident Stream)")
+        inc_list = incident_logger.get_all_incidents()
+        
+        col_inc_table, col_inc_recal = st.columns([3, 1])
+        with col_inc_table:
+            if inc_list:
+                df_inc = pd.DataFrame(inc_list)
+                st.dataframe(
+                    df_inc[["incident_id", "device_id", "metric", "peak_val", "golden_mean", "duration_sec", "status", "anomaly_score", "started_at", "resolved_at"]],
+                    column_config={
+                        "incident_id": "Mã Sự cố",
+                        "device_id": "Thiết bị",
+                        "metric": "Chỉ số",
+                        "peak_val": "Đỉnh lỗi",
+                        "golden_mean": "Golden Baseline",
+                        "duration_sec": "Thời lượng (s)",
+                        "status": "Trạng thái",
+                        "anomaly_score": "Điểm AI",
+                        "started_at": "Bắt đầu",
+                        "resolved_at": "Kết thúc"
+                    },
+                    use_container_width=True,
+                    hide_index=True
+                )
+            else:
+                st.info("✅ Chưa có sự cố bất thường nào. Toàn bộ 6 thiết bị đang vận hành ổn định quanh Golden Baseline.")
+
+        with col_inc_recal:
+            st.markdown("""
+            <div style="background:#EFF6FF; border:1px solid #93C5FD; border-radius:6px; padding:10px; font-size:12px; margin-bottom:10px;">
+                <b>🔄 Hiệu chuẩn Baseline sau Bảo trì:</b><br>
+                Giải phóng đóng băng và thiết lập Baseline mới khi đổi tải hoặc thay mới linh kiện.
+            </div>
+            """, unsafe_allow_html=True)
+            recal_dev = st.selectbox("Chọn thiết bị hiệu chuẩn:", ["Tất cả 6 thiết bị"] + list(FACTORY_DEVICES.keys()), key="recal_dev_sel")
+            if st.button("🔄 Hiệu chuẩn lại Baseline", type="primary", use_container_width=True):
+                target_dev = None if recal_dev == "Tất cả 6 thiết bị" else recal_dev
+                moment_engine.recalibrate_baseline(target_dev)
+                st.success(f"✅ Đã hiệu chuẩn lại Baseline cho: {recal_dev}")
+                st.rerun()
 
 st.markdown("---")
 

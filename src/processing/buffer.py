@@ -202,7 +202,12 @@ class FactoryStreamBuffer:
     def get_snapshot(self, device_id: str) -> Optional[DeviceSnapshot]:
         """Lấy snapshot mới nhất của một thiết bị. Dùng bởi IoT Agent."""
         if device_id in self.latest_snapshots:
-            return self.latest_snapshots[device_id]
+            snap = self.latest_snapshots[device_id]
+            last_et = self.last_event_time.get(device_id, snap.last_event_time)
+            staleness = time.time() - last_et if last_et > 0 else float("inf")
+            snap.staleness_sec = staleness
+            snap.is_stale = staleness > settings.DATA_FRESHNESS_SEC
+            return snap
         # Build on-demand nếu chưa có
         if device_id in self.device_windows and len(self.device_windows[device_id]) >= 1:
             snap = self._build_snapshot(device_id)

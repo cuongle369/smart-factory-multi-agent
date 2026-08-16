@@ -102,7 +102,7 @@ class ChronosForecastEngine:
 
         if self.pipeline is not None:
             try:
-                context_tensor = torch.tensor(context, dtype=torch.float32)
+                context_tensor = torch.tensor(context, dtype=np.float32)
                 forecast = self.pipeline.predict(
                     context=context_tensor,
                     prediction_length=horizon,
@@ -110,9 +110,14 @@ class ChronosForecastEngine:
                     limit_prediction_length=False
                 )
                 samples = forecast[0].numpy()
-                p10_arr = [round(float(v), 2) for v in np.quantile(samples, 0.1, axis=0)]
-                p50_arr = [round(float(v), 2) for v in np.quantile(samples, 0.5, axis=0)]
-                p90_arr = [round(float(v), 2) for v in np.quantile(samples, 0.9, axis=0)]
+                p10_raw = [round(float(v), 2) for v in np.quantile(samples, 0.1, axis=0)]
+                p50_raw = [round(float(v), 2) for v in np.quantile(samples, 0.5, axis=0)]
+                p90_raw = [round(float(v), 2) for v in np.quantile(samples, 0.9, axis=0)]
+                
+                # Đảm bảo tính đơn điệu P10 <= P50 <= P90
+                p10_arr = [min(p10_raw[i], p50_raw[i]) for i in range(len(p50_raw))]
+                p50_arr = p50_raw
+                p90_arr = [max(p90_raw[i], p50_raw[i]) for i in range(len(p50_raw))]
             except Exception as e:
                 logger.debug(f"Chronos inference error: {e}")
                 # Fallback: statistical drift
@@ -131,10 +136,18 @@ class ChronosForecastEngine:
         spread_ratio = avg_spread / ctx_std
         risk_level = "HIGH" if spread_ratio >= 4.0 else "MEDIUM" if spread_ratio >= 2.5 else "LOW"
 
-        # Normalized Drift Slope
+        # Normalized Drift Slope & Trend
+        last_val = max(abs(float(context_arr[-1])), 1.0)
+        rel_drift = (p50_arr[-1] - p50_arr[0]) / last_val
         p50_drift = float(p50_arr[-1] - p50_arr[0])
         drift_ratio = p50_drift / ctx_std
-        trend = "RISING" if drift_ratio > 0.6 else "FALLING" if drift_ratio < -0.6 else "STABLE"
+
+        if (rel_drift > 0.03 and drift_ratio > 0.8) or (p50_drift > 1.5 and drift_ratio > 1.0):
+            trend = "RISING"
+        elif (rel_drift < -0.03 and drift_ratio < -0.8) or (p50_drift < -1.5 and drift_ratio < -1.0):
+            trend = "FALLING"
+        else:
+            trend = "STABLE"
 
         return {
             "p10": p10_arr,
@@ -142,7 +155,8 @@ class ChronosForecastEngine:
             "p90": p90_arr,
             "trend": trend,
             "spread_ratio": round(spread_ratio, 2),
-            "risk_level": risk_level
+            "risk_level": risk_level,
+            "history": [round(float(v), 2) for v in context[-30:]]
         }
 
     def process_device(self, device_id: str, raw_series_dict: Dict[str, List[float]], horizon: int = 12) -> Dict[str, Any]:

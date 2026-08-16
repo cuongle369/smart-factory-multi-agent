@@ -84,10 +84,42 @@ class FactoryMQTTIngestionService:
 
             # 1. HỖ TRỢ SCHEMA CHÍNH THỨC CỦA BTC (Mảng "devices": [...])
             if "devices" in raw and isinstance(raw["devices"], list):
-                base_time = raw.get("timestamp", time.time())
                 for dev_entry in raw["devices"]:
                     dev_code = dev_entry.get("deviceCode", dev_entry.get("device_id", "UNKNOWN"))
-                    metrics = dev_entry.get("metrics", {})
+                    metrics = dict(dev_entry.get("metrics", {}))
+
+                    # A. Áp dụng Scenario overrides (fault_motor, gas_leak, overload, line_undervoltage)
+                    sc = self.simulator.scenario
+                    if sc == "fault_motor":
+                        if dev_code == "MOTOR_01":
+                            metrics["vibration"] = round(float(metrics.get("vibration", 4.0)) * 2.2 + 4.5, 2)  # Vọt lên ~12.5 mm/s
+                            metrics["current"] = round(float(metrics.get("current", 20.0)) * 1.5 + 5.0, 2)      # Vọt lên ~35 A
+                            metrics["temperature"] = round(float(metrics.get("temperature", 60.0)) + 20.0, 2)   # Vọt lên ~80°C
+                        elif dev_code == "PRESS_01":
+                            metrics["pressure"] = 2.8
+                        elif dev_code == "CONVEYOR_01":
+                            metrics["load"] = 350.0
+                    elif sc == "gas_leak":
+                        if dev_code == "GAS_01":
+                            metrics["gas"] = round(float(metrics.get("gas", 200.0)) * 2.0 + 120.0, 2)         # Vọt lên ~480 ppm
+                    elif sc == "overload":
+                        if dev_code == "LINE_01":
+                            metrics["current"] = round(float(metrics.get("current", 40.0)) * 1.8 + 20.0, 2)
+                        elif dev_code == "MOTOR_01":
+                            metrics["current"] = 32.5
+                            metrics["temperature"] = 82.0
+                    elif sc == "line_undervoltage":
+                        if dev_code == "LINE_01":
+                            metrics["voltage"] = 330.0
+
+                    # B. Áp dụng Manual Fault Injection (nếu người dùng bấm nút inject)
+                    inj = self.simulator.injected
+                    if inj and inj.get("device_code") == dev_code:
+                        if self.total_messages <= inj.get("expires_step", float("inf")):
+                            metrics[inj["metric"]] = inj["value"]
+                        elif self.total_messages > inj.get("expires_step", 0):
+                            self.simulator.injected = {}
+
                     record = {
                         "device_id":   dev_code,
                         "device_name": FACTORY_DEVICES.get(dev_code, {}).get("name", dev_code),
@@ -104,9 +136,13 @@ class FactoryMQTTIngestionService:
             else:
                 # 2. Dạng đơn chiếc hoặc flat
                 record = self.normalize_payload(raw)
+                dev_code = record["device_id"]
+                inj = self.simulator.injected
+                if inj and inj.get("device_code") == dev_code:
+                    record["metrics"][inj["metric"]] = inj["value"]
+
                 self.raw_queue.put(record)
-                dev = record["device_id"]
-                self.stats[dev] = self.stats.get(dev, 0) + 1
+                self.stats[dev_code] = self.stats.get(dev_code, 0) + 1
                 self.total_messages += 1
         except Exception as e:
             logger.error(f"Failed to parse MQTT message: {e}")
