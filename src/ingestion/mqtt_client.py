@@ -1,0 +1,198 @@
+"""
+MQTT Ingestion Service cho Smart Factory.
+- MOCK mode: dùng FactorySimulator phát 6 thiết bị mỗi 2s
+- LIVE mode: kết nối MQTT Broker BTC, subscribe topic factory/#
+"""
+import json
+import logging
+import queue
+import threading
+import time
+from typing import Dict, Any, Optional
+
+import paho.mqtt.client as mqtt
+
+from src.common.config import settings, FACTORY_DEVICES
+from src.ingestion.factory_simulator import FactorySimulator, DEVICES
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] (MQTT-Factory) %(message)s")
+logger = logging.getLogger("mqtt_factory")
+
+
+class FactoryMQTTIngestionService:
+    """
+    Nhận dữ liệu MQTT từ 6 thiết bị công nghiệp, chuẩn hóa schema
+    và đưa vào raw_queue để StreamBuffer xử lý tiếp.
+    """
+
+    def __init__(self, raw_queue: Optional[queue.Queue] = None):
+        self.raw_queue = raw_queue or queue.Queue()
+        self.is_running = False
+        self.simulator = FactorySimulator(scenario=settings.SIMULATOR_SCENARIO)
+        self.mqtt_client: Optional[mqtt.Client] = None
+        self._worker_thread: Optional[threading.Thread] = None
+
+        # Stats
+        self.stats: Dict[str, int] = {dev: 0 for dev in DEVICES}
+        self.total_messages = 0
+
+    # =========================================================================
+    # NORMALIZE — ánh xạ schema BTC → schema nội bộ
+    # =========================================================================
+    def normalize_payload(self, raw: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Chuyển đổi raw MQTT payload (từ BTC hoặc simulator) sang record chuẩn.
+        Hỗ trợ cả dạng flat {'current': 14.5, ...} và nested {'metrics': {...}}
+        """
+        device_id = raw.get("device_id", raw.get("device_code", "UNKNOWN"))
+
+        # Lấy metrics — BTC có thể dùng flat hoặc nested
+        if "metrics" in raw and isinstance(raw["metrics"], dict):
+            metrics = dict(raw["metrics"])
+        else:
+            # Flat format: lọc ra các key không phải metadata
+            meta_keys = {"timestamp", "event_time", "device_id", "device_code",
+                         "device_name", "station_id", "criticality", "protocol", "status"}
+            metrics = {k: v for k, v in raw.items() if k not in meta_keys and isinstance(v, (int, float))}
+
+        return {
+            "device_id":   device_id,
+            "device_name": raw.get("device_name", FACTORY_DEVICES.get(device_id, {}).get("name", device_id)),
+            "criticality": raw.get("criticality", FACTORY_DEVICES.get(device_id, {}).get("criticality", "MEDIUM")),
+            "event_time":  float(raw.get("event_time", time.time())),
+            "ingest_time": time.time(),
+            "protocol":    raw.get("protocol", "MQTT"),
+            "metrics":     metrics,
+            "raw_payload": raw,
+        }
+
+    # =========================================================================
+    # REAL MQTT HANDLERS
+    # =========================================================================
+    def _on_connect(self, client, userdata, flags, rc, properties=None):
+        if rc == 0:
+            logger.info(f"✅ Connected to MQTT Broker ({settings.MQTT_BROKER_HOST}:{settings.MQTT_BROKER_PORT})")
+            client.subscribe(settings.MQTT_TOPIC)
+            logger.info(f"📡 Subscribed to topic: {settings.MQTT_TOPIC}")
+        else:
+            logger.error(f"❌ MQTT connection failed: rc={rc}")
+
+    def _on_message(self, client, userdata, msg):
+        try:
+            payload_str = msg.payload.decode("utf-8")
+            raw = json.loads(payload_str)
+
+            # 1. HỖ TRỢ SCHEMA CHÍNH THỨC CỦA BTC (Mảng "devices": [...])
+            if "devices" in raw and isinstance(raw["devices"], list):
+                base_time = raw.get("timestamp", time.time())
+                for dev_entry in raw["devices"]:
+                    dev_code = dev_entry.get("deviceCode", dev_entry.get("device_id", "UNKNOWN"))
+                    metrics = dev_entry.get("metrics", {})
+                    record = {
+                        "device_id":   dev_code,
+                        "device_name": FACTORY_DEVICES.get(dev_code, {}).get("name", dev_code),
+                        "criticality": FACTORY_DEVICES.get(dev_code, {}).get("criticality", "MEDIUM"),
+                        "event_time":  time.time(),
+                        "ingest_time": time.time(),
+                        "protocol":    "MQTT_LIVE",
+                        "metrics":     metrics,
+                        "raw_payload": dev_entry,
+                    }
+                    self.raw_queue.put(record)
+                    self.stats[dev_code] = self.stats.get(dev_code, 0) + 1
+                    self.total_messages += 1
+            else:
+                # 2. Dạng đơn chiếc hoặc flat
+                record = self.normalize_payload(raw)
+                self.raw_queue.put(record)
+                dev = record["device_id"]
+                self.stats[dev] = self.stats.get(dev, 0) + 1
+                self.total_messages += 1
+        except Exception as e:
+            logger.error(f"Failed to parse MQTT message: {e}")
+
+    def _on_disconnect(self, client, userdata, rc, properties=None):
+        if rc != 0:
+            logger.warning(f"⚠️  MQTT disconnected (rc={rc}), will auto-reconnect...")
+
+    # =========================================================================
+    # MOCK SIMULATOR LOOP
+    # =========================================================================
+    def _run_simulator_loop(self):
+        logger.info(f"🚀 MOCK mode — FactorySimulator (scenario={self.simulator.scenario}), interval={settings.SIMULATOR_INTERVAL_SEC}s")
+        while self.is_running:
+            readings = self.simulator.generate_all()
+            for raw in readings:
+                record = self.normalize_payload(raw)
+                self.raw_queue.put(record)
+                dev = record["device_id"]
+                self.stats[dev] = self.stats.get(dev, 0) + 1
+                self.total_messages += 1
+            time.sleep(settings.SIMULATOR_INTERVAL_SEC)
+
+    # =========================================================================
+    # REAL MQTT LOOP (Hỗ trợ cả TCP thường và WebSocket WSS TLS 443)
+    # =========================================================================
+    def _run_mqtt_loop(self):
+        import ssl
+        is_wss = (settings.MQTT_BROKER_PORT == 443) or ("lexatek.vn" in settings.MQTT_BROKER_HOST)
+        transport = "websockets" if is_wss else "tcp"
+
+        logger.info(f"Connecting to live MQTT Broker {settings.MQTT_BROKER_HOST}:{settings.MQTT_BROKER_PORT} (Transport: {transport})...")
+        self.mqtt_client = mqtt.Client(
+            client_id=f"smartfactory-agent-{int(time.time())}",
+            transport=transport,
+            protocol=mqtt.MQTTv311,
+        )
+        
+        if is_wss or settings.MQTT_BROKER_PORT in [443, 8883]:
+            self.mqtt_client.tls_set(cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS_CLIENT)
+            if is_wss:
+                self.mqtt_client.ws_set_options(path="/mqtt")
+
+        if settings.MQTT_USERNAME:
+            self.mqtt_client.username_pw_set(settings.MQTT_USERNAME, settings.MQTT_PASSWORD)
+
+        self.mqtt_client.on_connect    = self._on_connect
+        self.mqtt_client.on_message    = self._on_message
+        self.mqtt_client.on_disconnect = self._on_disconnect
+
+        while self.is_running:
+            try:
+                self.mqtt_client.connect(settings.MQTT_BROKER_HOST, settings.MQTT_BROKER_PORT, keepalive=60)
+                self.mqtt_client.loop_forever()
+            except Exception as e:
+                logger.warning(f"MQTT error: {e} — retry in 3s...")
+                time.sleep(3)
+
+    # =========================================================================
+    # SERVICE LIFECYCLE
+    # =========================================================================
+    def start(self):
+        self.is_running = True
+        target = self._run_simulator_loop if settings.MOCK_MQTT else self._run_mqtt_loop
+        self._worker_thread = threading.Thread(target=target, daemon=True, name="mqtt-ingestion")
+        self._worker_thread.start()
+        logger.info(f"✅ Ingestion service started ({'MOCK' if settings.MOCK_MQTT else 'LIVE MQTT'})")
+
+    def stop(self):
+        self.is_running = False
+        if self.mqtt_client:
+            self.mqtt_client.disconnect()
+        logger.info("🛑 Ingestion service stopped.")
+
+    # =========================================================================
+    # DEMO CONTROLS
+    # =========================================================================
+    def set_scenario(self, scenario: str):
+        self.simulator.set_scenario(scenario)
+
+    def inject_fault(self, device_code: str, metric: str, value: float, duration_steps: int = 20):
+        self.simulator.inject_fault(device_code, metric, value, duration_steps)
+
+    def get_stats(self) -> Dict[str, Any]:
+        return {
+            "total_messages": self.total_messages,
+            "per_device": dict(self.stats),
+            "mode": "MOCK" if settings.MOCK_MQTT else "LIVE",
+        }

@@ -1,0 +1,29 @@
+# Environments & Secrets (TUÂN THỦ QUY TẮC BẢO MẬT BTC: KHÔNG PUSH .env VÀ PASSWORDS)
+.env
+.env.*
+!.env.example
+*.env
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual Environment
+venv/
+venv_foundation/
+.venv/
+env/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Large documentation / binaries / temp files
+*.pdf
+scratch/
+*.png
+*.webp
