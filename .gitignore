@@ -27,3 +27,6 @@ Thumbs.db
 scratch/
 *.png
 *.webp
+*.db
+data/*.db
+data/
