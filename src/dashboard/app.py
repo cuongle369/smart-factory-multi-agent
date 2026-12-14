@@ -158,15 +158,61 @@ with st.sidebar:
         st.rerun()
 
     st.markdown("---")
-    st.markdown("### ⚙️ Điều khiển Mô phỏng / MQTT")
-    scen_choice = st.selectbox(
+    st.markdown("### 🏷️ Topic Chấm thi BTC (Judge Topic)")
+    judge_topic_input = st.text_input("Nhập judge_topic BTC cung cấp:", value=settings.MQTT_TOPIC, key="judge_topic_in")
+    if st.button("🔄 Cập nhật & Kết nối Topic mới", type="primary"):
+        ingestion.change_topic(judge_topic_input)
+        st.success(f"✅ Đã kết nối sang Topic: `{judge_topic_input}`")
+        st.rerun()
+
+    st.markdown("---")
+    st.markdown("### ⚙️ Điều khiển Mô phỏng / Luồng lỗi")
+    scen_options = {
+        "normal": "🟢 normal (Bình thường - Toàn xưởng an toàn)",
+        "fault_motor": "🔴 fault_motor (Động cơ MOTOR_01 rung cao & quá nhiệt)",
+        "gas_leak": "🚨 gas_leak (Rò rỉ khí gas GAS_01 > 460 ppm)",
+        "vibration_spike": "⚡ vibration_spike (Đột biến rung động khẩn cấp 9.8 mm/s)",
+        "overload": "⚠️ overload (Quá tải dòng điện LINE_01 & MOTOR_01)",
+        "line_undervoltage": "📉 line_undervoltage (Sụt áp tủ điện LINE_01 < 330V)",
+        "fan_overheat": "🔥 fan_overheat (Quá nhiệt quạt hút FAN_01 = 88°C)"
+    }
+    
+    scen_key = st.selectbox(
         "Kịch bản luồng dữ liệu:",
-        ["normal", "fault_motor", "gas_leak", "overload", "line_undervoltage"],
+        options=list(scen_options.keys()),
+        format_func=lambda x: scen_options[x],
         index=0
     )
-    if st.button("Áp dụng kịch bản dữ liệu"):
-        ingestion.set_scenario(scen_choice)
-        st.success(f"Đã chuyển luồng dữ liệu sang: {scen_choice}")
+    
+    col_scen1, col_scen2 = st.columns([1, 1])
+    with col_scen1:
+        if st.button("📡 Đổi Luồng", use_container_width=True):
+            ingestion.set_scenario(scen_key)
+            st.success(f"Đã chuyển luồng sang: `{scen_key}`")
+            st.rerun()
+    with col_scen2:
+        if st.button("🤖 Đổi & Chạy Agent", type="primary", use_container_width=True):
+            ingestion.set_scenario(scen_key)
+            with st.spinner(f"Đang phân tích kịch bản `{scen_key}` và điều phối Multi-Agent..."):
+                if scen_key == "fault_motor" or scen_key == "vibration_spike":
+                    prompt_act = "Cảm biến ghi nhận độ rung và nhiệt độ MOTOR_01 tăng cao đột biến vượt ngưỡng. Hãy lập tức chẩn đoán hỏng hóc cơ khí và tạo Work Order sửa chữa khẩn cấp."
+                    res_act = supervisor.execute_workflow(prompt_act)
+                elif scen_key == "gas_leak":
+                    prompt_act = "Nồng độ khí gas GAS_01 tăng vọt vượt ngưỡng an toàn trong khi xưởng đang có đơn hàng xuất khẩu. Hãy đánh giá xung đột và đề xuất phương án xử lý."
+                    res_act = supervisor.execute_workflow(prompt_act, production_context="Đơn hàng xuất khẩu gấp giao lúc 17:00")
+                elif scen_key == "overload" or scen_key == "line_undervoltage":
+                    prompt_act = f"Tủ điện LINE_01 ghi nhận tình trạng {scen_key}. Hãy kiểm tra an toàn điện và tạo lệnh bảo trì phù hợp."
+                    res_act = supervisor.execute_workflow(prompt_act)
+                elif scen_key == "fan_overheat":
+                    prompt_act = "Quạt hút FAN_01 bị quá nhiệt 88°C. Hãy lập kế hoạch kiểm tra hệ thống làm mát ngay lập tức."
+                    res_act = supervisor.execute_workflow(prompt_act)
+                else:
+                    prompt_act = "Đánh giá tình trạng vận hành toàn xưởng và xuất báo cáo ca trực."
+                    res_act = supervisor.execute_workflow(prompt_act)
+                
+                st.session_state.latest_report = res_act
+                st.session_state.chat_history.append({"user": prompt_act, "report": res_act})
+            st.rerun()
 
     st.markdown("---")
     
@@ -175,7 +221,7 @@ with st.sidebar:
         stats = ingestion.get_stats()
         st.markdown(f"**MQTT Mode:** `{stats['mode']}`")
         st.markdown(f"**Tổng gói tin:** `{stats['total_messages']}` ⚡")
-        st.markdown(f"**Topic:** `{settings.MQTT_TOPIC}`")
+        st.markdown(f"**Topic hiện tại:** `{settings.MQTT_TOPIC}`")
         
         with st.expander("📊 Thống kê từng thiết bị", expanded=False):
             for dev_k, count in stats.get("per_device", {}).items():

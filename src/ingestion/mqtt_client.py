@@ -111,6 +111,14 @@ class FactoryMQTTIngestionService:
                     elif sc == "line_undervoltage":
                         if dev_code == "LINE_01":
                             metrics["voltage"] = 330.0
+                    elif sc == "vibration_spike":
+                        if dev_code == "MOTOR_01":
+                            metrics["vibration"] = 9.85
+                            metrics["temperature"] = 85.0
+                    elif sc == "fan_overheat":
+                        if dev_code == "FAN_01":
+                            metrics["temperature"] = 88.0
+                            metrics["rpm"] = 850.0
 
                     # B. Áp dụng Manual Fault Injection (nếu người dùng bấm nút inject)
                     inj = self.simulator.injected
@@ -238,7 +246,23 @@ class FactoryMQTTIngestionService:
     def set_scenario(self, scenario: str):
         self.simulator.set_scenario(scenario)
 
-    def inject_fault(self, device_code: str, metric: str, value: float, duration_steps: int = 20):
+    def change_topic(self, new_topic: str):
+        """Thay đổi topic MQTT thời gian thực (Judge Topic của BTC)."""
+        if not new_topic or not new_topic.strip():
+            return
+        old_topic = settings.MQTT_TOPIC
+        clean_top = new_topic.strip()
+        settings.MQTT_TOPIC = clean_top
+        logger.info(f"🔄 Setting MQTT Topic to: {clean_top}")
+        if self.mqtt_client:
+            try:
+                self.mqtt_client.unsubscribe(old_topic)
+                self.mqtt_client.subscribe(clean_top, qos=0)
+                logger.info(f"✅ Successfully subscribed to new Judge Topic: {clean_top}")
+            except Exception as e:
+                logger.error(f"Failed to dynamic resubscribe: {e}")
+
+    def inject_fault(self, device_code: str, metric: str, value: float, duration_steps: int = 15):
         self.simulator.inject_fault(device_code, metric, value, duration_steps)
 
     def get_stats(self) -> Dict[str, Any]:
